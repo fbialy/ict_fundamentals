@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <title>Geometryland Traveling Salesman Game</title>
+  <style>
+    body {
+      margin: 0;
+      background-color: #000;
+      color: #0f0;
+      font-family: "Courier New", monospace;
+      text-align: center;
+      overflow: hidden; /* Prevents scrolling */
+    }
+    canvas {
+      background-color: #000;
+      border: 4px solid #0f0;
+      display: block;
+      margin: 20px auto;
+    }
+    #instructions {
+      margin-top: 10px;
+      font-size: 14px;
+      color: #0f0;
+      width: 600px;
+      left: 50%;
+      position: absolute;
+      transform: translateX(-50%);
+    }
+    #segments, #towns {
+      margin-top: 5px;
+      font-size: 20px;
+      color: #0f0;
+    }
+    /* Semi-transparent overlay to select starting position */
+    #overlay {
+      position: absolute;
+      top: 152px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 600px;
+      height: 600px;
+      display: flex;
+      flex-direction: column;       /* Arrange items vertically */
+      align-items: center;          /* Center horizontally */
+      justify-content: center;      /* Center vertically */
+      text-align: center;           /* Center text within each line */
+      white-space: pre-line;        /* Allows newline characters to be rendered */
+      font-size: 24px;
+      color: #0f0;
+      background-color: rgba(0, 0, 0, 0.5);
+      cursor: pointer;
+      z-index: 2;
+    }
+
+  </style>
+</head>
+<body>
+  <h1>Geometryland Traveling Salesman</h1>
+  <div id="segments">Travels: 0</div>
+  <div id="towns">Towns Visited: 0</div>
+  <canvas id="gameCanvas" width="600" height="600"></canvas>
+  <div id="overlay"> <span style="font-size:14px;padding:20px;">Your goal is to visit all towns only once with the least number of travels. The game ends when you visit all 9 towns.
+    <br><br>Drive with UP; turn 45° with LEFT/RIGHT. A new travel (a straight line) begins only on a turn or stop. Towns light up when passed.<br><br>
+    Refresh the page to restart the game.
+    </span>
+    <br><br><b>Select your position to start the game</b></div>
+  <div id="instructions">
+   
+  </div>
+
+  
+  <script>
+    // Prevent arrow keys from scrolling the page.
+    window.addEventListener("keydown", function(e) {
+      if(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].indexOf(e.key) > -1) {
+        e.preventDefault();
+      }
+    }, false);
+    
+    const canvas = document.getElementById("gameCanvas");
+    const ctx = canvas.getContext("2d");
+    
+    let gameStarted = false; // Will be set when starting position is selected.
+    
+    // Define 9 dots (towns) arranged in a tight 3x3 grid.
+    const dots = [
+      { x: 150, y: 150, visits: 0, inZone: false },
+      { x: 300, y: 150, visits: 0, inZone: false },
+      { x: 450, y: 150, visits: 0, inZone: false },
+      { x: 150, y: 300, visits: 0, inZone: false },
+      { x: 300, y: 300, visits: 0, inZone: false },
+      { x: 450, y: 300, visits: 0, inZone: false },
+      { x: 150, y: 450, visits: 0, inZone: false },
+      { x: 300, y: 450, visits: 0, inZone: false },
+      { x: 450, y: 450, visits: 0, inZone: false }
+    ];
+    
+    // Counter for number of visited towns.
+    let visitedTowns = 0;
+    
+    // Car properties; starting position is set on click.
+    let car = { x: 0, y: 0, angle: 0, speed: 2 };
+    
+    // Segment tracking.
+    // 'segments' holds finalized segments as objects:
+    // { startX, startY, endX, endY, angle }
+    let segments = [];
+    // 'currentSegment' holds the ongoing segment (if any) while drawing.
+    let currentSegment = null;
+    
+    let isDrawing = false; // True when the UP arrow is held down.
+    let keys = { up: false };
+    
+    const ANGLE_INCREMENT = 45 * Math.PI / 180;
+    const TOLERANCE = 0.01; // For comparing positions/angles.
+    
+    // Helper function: Check if a potential new position is within the canvas.
+    function canMove(x, y) {
+      return (x >= 0 && x <= canvas.width && y >= 0 && y <= canvas.height);
+    }
+    
+    // Finalize the current segment if a valid line was drawn.
+    function finalizeSegment() {
+      // Only finalize if the car has moved at least 1 pixel.
+      if (currentSegment && (Math.abs(car.x - currentSegment.startX) > 1 || Math.abs(car.y - currentSegment.startY) > 1)) {
+        const newSegment = { 
+          startX: currentSegment.startX, 
+          startY: currentSegment.startY, 
+          endX: car.x, 
+          endY: car.y, 
+          angle: currentSegment.angle 
+        };
+        // If the last finalized segment has the same direction and is contiguous, merge them.
+        if (segments.length > 0) {
+          const last = segments[segments.length - 1];
+          if (Math.abs(last.endX - currentSegment.startX) < TOLERANCE &&
+              Math.abs(last.endY - currentSegment.startY) < TOLERANCE &&
+              Math.abs(last.angle - currentSegment.angle) < TOLERANCE) {
+            // Merge by updating the last segment's end point.
+            last.endX = car.x;
+            last.endY = car.y;
+          } else {
+            segments.push(newSegment);
+          }
+        } else {
+          segments.push(newSegment);
+        }
+        document.getElementById("segments").innerText = "Travels: " + segments.length;
+        currentSegment = null;
+      }
+    }
+    
+    // Click on the overlay sets the starting position.
+    document.getElementById("overlay").addEventListener("click", function(e) {
+      const rect = canvas.getBoundingClientRect();
+      const clickX = e.clientX - rect.left;
+      const clickY = e.clientY - rect.top;
+      car.x = clickX;
+      car.y = clickY;
+      document.getElementById("overlay").style.display = "none";
+      gameStarted = true;
+    });
+    
+    // Handle keydown events.
+    window.addEventListener("keydown", (e) => {
+      if (!gameStarted) return;
+      if (e.key === "ArrowUp") {
+        if (e.repeat) return; // Ignore auto-repeat events.
+        if (!keys.up) {
+          keys.up = true;
+          isDrawing = true;
+          // If no segment is currently in progress, start one.
+          if (!currentSegment) {
+            currentSegment = { startX: car.x, startY: car.y, angle: car.angle };
+          }
+        }
+      } else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+        if (e.repeat) return;
+        // Finalize any in-progress segment when turning.
+        if (isDrawing && currentSegment) {
+          finalizeSegment();
+        }
+        // Change direction in 45° increments.
+        if (e.key === "ArrowLeft") {
+          car.angle = (car.angle - ANGLE_INCREMENT) % (2 * Math.PI);
+        } else if (e.key === "ArrowRight") {
+          car.angle = (car.angle + ANGLE_INCREMENT) % (2 * Math.PI);
+        }
+        // If still drawing, start a new segment with the new angle.
+        if (isDrawing) {
+          currentSegment = { startX: car.x, startY: car.y, angle: car.angle };
+        }
+      }
+    });
+    
+    // When the UP arrow is released, finalize the segment.
+    window.addEventListener("keyup", (e) => {
+      if (!gameStarted) return;
+      if (e.key === "ArrowUp") {
+        keys.up = false;
+        if (isDrawing) {
+          finalizeSegment();
+        }
+        isDrawing = false;
+      }
+    });
+    
+    // Helper: Compute Euclidean distance.
+    function distance(p1, p2) {
+      return Math.sqrt((p1.x - p2.x) ** 2 + (p1.y - p2.y) ** 2);
+    }
+    
+    // Main game loop.
+    function update() {
+
+      if (visitedTowns === dots.length){
+        // Update segment display one more time.
+        finalizeSegment();
+        document.getElementById("segments").innerText = "Travels: " + segments.length;
+        setTimeout(() => {
+         alert(`Congratulations! You've visited all towns! Game Over! Travels: ${segments.length}`);
+         }, 0);
+        return;
+      }
+  
+      if (gameStarted && keys.up) {
+        // Compute new position based on current angle and speed.
+        const newX = car.x + car.speed * Math.cos(car.angle);
+        const newY = car.y + car.speed * Math.sin(car.angle);
+        // Only update if within the board.
+        if (canMove(newX, newY)) {
+          car.x = newX;
+          car.y = newY;
+        } else {
+          // Finalize the segment if a boundary is reached.
+          finalizeSegment();
+        }
+      }
+      
+      dots.forEach(dot => {
+        if (distance({ x: car.x, y: car.y }, dot) < 15) {
+          if (!dot.inZone) {
+            dot.visits++;
+            dot.inZone = true;
+            // If this is the first visit, update your visited towns counter.
+            if (dot.visits === 1) {
+              visitedTowns++;
+              document.getElementById("towns").innerText = "Towns Visited: " + visitedTowns;
+            }
+          }
+        } else {
+          // Reset flag when the car leaves the zone.
+          dot.inZone = false;
+        }
+      });
+      
+      // Clear the canvas.
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      
+      // Draw all dots.
+      dots.forEach(dot => {
+        ctx.beginPath();
+        ctx.arc(dot.x, dot.y, 8, 0, 2 * Math.PI);
+        // If the dot has never been visited, use green.
+        // If visited once, use yellow.
+        // If visited more than once, use red.
+        let color = "#060";
+        if (dot.visits === 1) {
+          color = "#ff0";
+        } else if (dot.visits > 1) {
+          color = "#f00";
+        }
+        ctx.fillStyle = color;
+        ctx.fill();
+      });
+      
+      // Draw finalized segments.
+      ctx.strokeStyle = "#0f0";
+      ctx.lineWidth = 2;
+      segments.forEach(seg => {
+        ctx.beginPath();
+        ctx.moveTo(seg.startX, seg.startY);
+        ctx.lineTo(seg.endX, seg.endY);
+        ctx.stroke();
+      });
+      
+      // Draw the current in-progress segment.
+      if (isDrawing && currentSegment) {
+        ctx.beginPath();
+        ctx.moveTo(currentSegment.startX, currentSegment.startY);
+        ctx.lineTo(car.x, car.y);
+        ctx.stroke();
+      }
+      
+      // Draw the car.
+      drawCar();
+      
+      requestAnimationFrame(update);
+    }
+    
+    // Draw the car as a rotated rectangle.
+    function drawCar() {
+      const carWidth = 12;
+      const carHeight = 8;
+      ctx.save();
+      ctx.translate(car.x, car.y);
+      ctx.rotate(car.angle);
+      // Draw the car body.
+      ctx.fillStyle = "#f00";
+      ctx.fillRect(-carWidth / 2, -carHeight / 2, carWidth, carHeight);
+      
+      // Draw two little dots for car lights.
+      ctx.fillStyle = "#ff0"; // color for the lights (yellow)
+      const lightRadius = 2;
+      // The lights are placed near the front (positive x direction in the transformed coordinate system)
+      // One dot is a bit above the center, the other below.
+      ctx.beginPath();
+      ctx.arc(carWidth / 2 - lightRadius, -carHeight / 4, lightRadius, 0, 2 * Math.PI);
+      ctx.fill();
+      
+      ctx.beginPath();
+      ctx.arc(carWidth / 2 - lightRadius, carHeight / 4, lightRadius, 0, 2 * Math.PI);
+      ctx.fill();
+      
+      ctx.restore();
+    }
+    
+    update();
+  </script>
+</body>
+</html>
